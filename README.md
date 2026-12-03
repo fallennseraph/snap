@@ -9,6 +9,12 @@ Snap is heavily inspired by [Lightshot](https://app.prntscr.com/en/index.html) a
 
 Disclaimer: Snap's is primarily coded with AI. I designed the features and tested the app.
 
+## Features
+
+- Quick screenshot editing and saving
+- Clean, animated interface (animations can be disabled)
+- Customizable keybinds and behavior
+
 ## Usage
 
 Snap runs in the background and listens for the `PrtSc` key.

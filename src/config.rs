@@ -48,6 +48,7 @@ impl Default for Config {
 #[serde(default)]
 pub struct Ui {
 	pub hints: bool,           // default: true
+	pub tooltips: bool,        // default: true; by the mouse, saying what's under it
 	pub close_button: bool,    // default: true; the x in the screen's top-right corner
 	pub old_box_outline: bool, // default: true; the box from before a move or resize, while dragging
 	pub new_box_outline: bool, // default: true; where the box is going while the drawn one lags behind
@@ -57,6 +58,7 @@ impl Default for Ui {
 	fn default() -> Self {
 		Self {
 			hints: true,
+			tooltips: true,
 			close_button: true,
 			old_box_outline: true,
 			new_box_outline: true,
@@ -254,12 +256,14 @@ fn update(text: &str, config: &Config) -> String {
 
 	let Ui {
 		hints,
+		tooltips,
 		close_button,
 		old_box_outline,
 		new_box_outline,
 	} = config.ui;
 	let ui = section(root, "ui");
 	set(ui, "hints", hints.into());
+	set(ui, "tooltips", tooltips.into());
 	set(ui, "close_button", close_button.into());
 	set(ui, "old_box_outline", old_box_outline.into());
 	set(ui, "new_box_outline", new_box_outline.into());

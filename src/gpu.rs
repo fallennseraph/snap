@@ -42,8 +42,9 @@ use crate::confirm::{Choice, Confirm};
 use crate::gdi::Dib;
 use crate::hints::Hints;
 use crate::render::{around, outline};
-use crate::selection::Rect;
+use crate::selection::{Point, Rect};
 use crate::settings::{self, Settings};
+use crate::tooltip::Tooltip;
 
 const DIM_OPACITY: f32 = 0.5; // the 50% black over everything outside the box
 const DOTTED_OPACITY: f32 = 0.5;
@@ -63,6 +64,7 @@ pub struct Scene<'a> {
 	pub dotted: &'a [(Rect, f32)], // outlines with their opacity
 	pub flash: Option<(Rect, f32)>,
 	pub hints: Option<(&'a Hints, f32)>,
+	pub tooltip: Option<(&'a Tooltip, Point, Instant)>, // by the mouse, and the time to draw it at
 	// the row, where it goes, the hovered button, what can be undone and redone, and its opacity
 	pub buttons: Option<(&'a Buttons, Rect, Option<Button>, History, f32)>,
 	pub close: Option<(&'a Buttons, Rect, bool, f32)>, // the close button in the top-right corner, hovered, opacity
@@ -496,7 +498,7 @@ pub fn draw_scene(
 			render_target.FillRectangle(&rect_f(rect), &paint.white);
 		}
 
-		// the dialogs, then the hints, which describe them too
+		// the dialogs, then the hints, which describe them too, then the tooltip over it all
 		if let Some((confirm, hovered, now)) = scene.confirm {
 			confirm.draw(render_target, paint, scene.ui, hovered, now);
 			render_target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
@@ -507,6 +509,10 @@ pub fn draw_scene(
 		}
 		if let Some((hints, opacity)) = scene.hints {
 			hints.draw(render_target, paint, opacity * scene.ui);
+			render_target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+		}
+		if let Some((tooltip, mouse, now)) = scene.tooltip {
+			tooltip.draw(render_target, paint, mouse, (width, height), scene.ui, now);
 			render_target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
 		}
 	}

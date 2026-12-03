@@ -7,6 +7,7 @@ capture_cursor = false       # Include the mouse cursor in screenshots.
 
 [ui]
 hints = true            # The control hints in the bottom-left corner. Each row only shows when it does something.
+tooltips = true         # A label by the mouse saying what the button or part of the box under it does.
 close_button = true     # The x in the screen's top-right corner. Shift+click it to quit snap.
 old_box_outline = true  # A dotted outline of the box from before a move or resize, fading out after.
 new_box_outline = true  # A dotted outline of where the box is going while it springs behind the mouse or a Ctrl/Shift change.

@@ -49,6 +49,7 @@ use crate::render::{highlight, is_stacked, position_label, scaled, under_box};
 use crate::save::{ask_path, write_png};
 use crate::selection::{Grip, Hit, Modifiers, Point, Rect, Selection};
 use crate::settings::{self, Settings};
+use crate::tooltip::{Content, Tooltip};
 use crate::tray;
 
 // Posted by the keyboard hook when the capture key is pressed, or with `hook::RECORDED` for a key the settings menu is
@@ -104,6 +105,7 @@ struct Shot {
 	label_format: IDWriteTextFormat,
 	hints: Option<Hints>,
 	hints_fade: Tween,
+	tooltip: Option<Tooltip>,
 	buttons: Buttons,
 	pressed: Option<Button>, // the button the mouse went down on, which clicks if it comes up there too
 	row: Option<Rect>,       // where the buttons were last drawn, kept while they fade out after the box is cleared
@@ -230,6 +232,7 @@ fn open(window: HWND, live: bool) -> Result<()> {
 		pointer: Pointer::Outside,
 	};
 	let hints = make_hints(&d2d, &write, scale, height, &config, start);
+	let tooltip = make_tooltip(&write, scale, &config);
 
 	let mut cursor = POINT::default();
 	let _ = unsafe { GetCursorPos(&mut cursor) };
@@ -261,6 +264,7 @@ fn open(window: HWND, live: bool) -> Result<()> {
 		label_format,
 		hints,
 		hints_fade: Tween::new(1.0, HINT_FADE, cubic_out),
+		tooltip,
 		buttons,
 		pressed: None,
 		row: None,
@@ -312,13 +316,17 @@ fn open(window: HWND, live: bool) -> Result<()> {
 			// a see-through window shows nothing until its first frame
 			render_or_report(window);
 		} else {
-			// fully opaque again after the last close faded it out
-			set_window_opacity(window, 1.0)?;
+			// shown see-through at first: until the first frame is painted, the window still holds the last shot's
+			// final frame, which flashed on screen when it was shown opaque
+			set_window_opacity(window, 0.0)?;
 		}
 		SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, width, height, SWP_SHOWWINDOW)?;
 		if !live {
-			// paint right away, so nothing stale shows before the first frame
+			// paint right away and let it reach the screen, then make the window opaque again after the last close
+			// faded it out
 			let _ = UpdateWindow(window);
+			let _ = DwmFlush();
+			set_window_opacity(window, 1.0)?;
 		}
 		bring_to_front(window);
 	}
@@ -350,6 +358,19 @@ fn make_hints(
 		Ok(hints) => Some(hints),
 		Err(err) => {
 			eprintln!("snap: couldn't lay out the hints: {err}");
+			None
+		}
+	}
+}
+
+fn make_tooltip(write: &IDWriteFactory, scale: f32, config: &Config) -> Option<Tooltip> {
+	if !config.ui.tooltips {
+		return None;
+	}
+	match Tooltip::new(write, scale, config.animations.active().enabled) {
+		Ok(tooltip) => Some(tooltip),
+		Err(err) => {
+			eprintln!("snap: couldn't set up the tooltip: {err}");
 			None
 		}
 	}
@@ -864,6 +885,10 @@ impl Shot {
 		if let Some(hints) = &mut self.hints {
 			hints.update(context, |code| key_down(VIRTUAL_KEY(code)), now);
 		}
+		let tip = self.tooltip_content();
+		if let Some(tooltip) = &mut self.tooltip {
+			tooltip.update(&gpu.write, tip, now)?;
+		}
 		if self.confirm.as_ref().is_some_and(|confirm| confirm.is_gone(now)) {
 			self.confirm = None;
 		}
@@ -897,6 +922,7 @@ impl Shot {
 			dotted: &dotted,
 			flash: self.flash.map(|(rect, flash)| (rect, flash.value(now))),
 			hints: self.hints.as_ref().map(|hints| (hints, self.hints_fade.value(now))),
+			tooltip: (self.tooltip.as_ref()).map(|tooltip| (tooltip, self.hover, now)),
 			buttons,
 			close: self.close_button.then(|| {
 				(
@@ -1037,6 +1063,34 @@ impl Shot {
 		}
 	}
 
+	// What the tooltip says: the button under the mouse with its keybind, or resizing over the box's corners and
+	// edges. Nothing mid-drag or while a dialog is up.
+	fn tooltip_content(&self) -> Option<Content> {
+		if self.mode() != Mode::Box || self.selection.is_dragging() {
+			return None;
+		}
+		let keys = &self.keys;
+		let has_box = self.selection.rect().is_some();
+		let (text, key) = match self.button_at(self.hover) {
+			Some(Button::Undo) if self.selection.can_undo() => ("Undo", keys.undo),
+			Some(Button::Undo) => ("Nothing to undo", Chord::NONE),
+			Some(Button::Redo) if self.selection.can_redo() => ("Redo", keys.redo),
+			Some(Button::Redo) => ("Nothing to redo", Chord::NONE),
+			Some(Button::Copy) => ("Copy", keys.copy),
+			Some(Button::Save) => ("Save", keys.save),
+			Some(Button::Clear) => ("Clear the box", keys.cancel),
+			// with a box, a `close` key shared with `cancel` clears it instead, like in the hints
+			Some(Button::Close) if has_box && keys.close == keys.cancel => ("Close", Chord::NONE),
+			Some(Button::Close) => ("Close", keys.close),
+			Some(Button::Gear) => ("Settings", keys.settings),
+			None => match self.selection.active_hit(self.hover) {
+				Hit::Resize(_) => ("Resize", Chord::NONE),
+				Hit::Outside | Hit::Move => return None,
+			},
+		};
+		Some(Content { text, key })
+	}
+
 	// Starts using `config`, just saved from the settings menu. Animations already set up keep their length.
 	fn apply(&mut self, config: Config, d2d: &ID2D1Factory, write: &IDWriteFactory) {
 		self.config = config;
@@ -1048,6 +1102,7 @@ impl Shot {
 		self.keys = config.keys;
 		// laid out again for the new keys
 		self.hints = make_hints(d2d, write, self.scale, self.image.height, &config, self.hint_context());
+		self.tooltip = make_tooltip(write, self.scale, &config);
 	}
 
 	// Fully shown, or hidden while the mouse is over them.
@@ -1062,6 +1117,7 @@ impl Shot {
 	fn is_animating(&self, now: Instant) -> bool {
 		!self.fade.is_done(now)
 			|| !self.hints_fade.is_done(now)
+			|| (self.tooltip.as_ref()).is_some_and(|tooltip| tooltip.is_animating(now))
 			|| (self.hints.as_ref()).is_some_and(|hints| hints.is_animating(self.hint_context(), now))
 			|| (self.confirm.as_ref()).is_some_and(|confirm| confirm.is_animating(now))
 			|| (self.settings.as_ref()).is_some_and(|settings| settings.is_animating(now))
@@ -1383,7 +1439,8 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
 				}
 				let target = shot.hints_target();
 				shot.hints_fade.retarget(target, Instant::now());
-				before != state(shot, p)
+				// the tooltip follows the mouse
+				before != state(shot, p) || (shot.tooltip.as_ref()).is_some_and(Tooltip::is_shown)
 			});
 			if changed == Some(true) {
 				redraw(window);

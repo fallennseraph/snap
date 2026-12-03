@@ -23,6 +23,7 @@ mod save;
 mod selection;
 mod settings;
 mod startup;
+mod tooltip;
 mod tray;
 
 use windows::Win32::Foundation::{
